@@ -1,0 +1,1048 @@
+/* ==============================
+   基本変数（色・サイズ）
+============================== */
+:root {
+    --c-bg-main: #5d98ba;
+    --c-bg-card: #5d98ba;
+    --c-accent-light: #909dc5;
+    --c-accent: #9779b8;
+    --c-accent-dark: #465b95;
+    --c-danger: #e63946;
+    --c-danger-dark: #c9182a;
+    --c-btn-blue: #1d3557;
+    --c-btn-blue-hover: #2a9d8f;
+    --c-white: #fff;
+    --c-gray: #ccc;
+    --c-border: #ddd;
+    --radius-s: 4px;
+    --radius-m: 6px;
+    --radius-l: 10px;
+    --radius-xl: 12px;
+}
+
+/* ==============================
+   リセット / 共通
+============================== */
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: var(--c-bg-main);
+    font-family: "Sawarabi Mincho", serif;
+}
+
+h1 {
+    margin: 14px;
+    font-size: 40px;
+    background: linear-gradient(180deg, var(--c-accent), var(--c-accent-dark));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    cursor: pointer;
+    outline-offset: 6px;
+}
+
+.title-ruby rt {
+    font-size: 0.6em;
+    color: var(--c-gray);
+    letter-spacing: 0.05em;
+}
+
+/* ==============================
+   ヘッダー
+============================== */
+header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 8px 12px;
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.menu-toggle {
+    min-width: 84px;
+    height: 38px;
+    padding: 6px 14px;
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+    background: rgba(255, 255, 255, 0.22);
+    color: var(--c-white);
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+    transition: background 0.2s, transform 0.2s;
+}
+
+.menu-toggle:hover {
+    background: rgba(255, 255, 255, 0.32);
+    transform: translateY(-1px);
+}
+
+/* ---- スマホ ---- */
+@media (max-width: 768px) {
+    header {
+        align-items: center;
+    }
+
+    .header-actions {
+        flex-direction: row;
+    }
+
+    .timeline-controls {
+        display: none;
+    }
+
+    .settings-panel-inner {
+        padding-bottom: 56px;
+    }
+}
+
+/* ==============================
+   メインレイアウト
+============================== */
+main {
+    display: flex;
+    flex-direction: row-reverse;
+    height: 650px;
+    overflow: hidden;
+}
+
+main[data-composer-side="left"] {
+    flex-direction: row;
+}
+
+main:has(> #profilePage[aria-hidden="false"]) > .timeline-wrap {
+    display: none;
+}
+
+/* ==============================
+   サイドバー
+============================== */
+.sidebar {
+    position: relative;
+    margin: 10px;
+    width: 60px;
+    min-width: 60px;
+    max-width: 320px;
+    flex: 0 0 auto;
+    flex-shrink: 0;
+    background: var(--c-bg-main);
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+}
+
+.composer-resize-handle {
+    position: absolute;
+    top: 0;
+    left: -8px;
+    width: 10px;
+    height: 100%;
+    cursor: ew-resize;
+    touch-action: none;
+    user-select: none;
+    z-index: 20;
+}
+
+main[data-composer-side="left"] .composer-resize-handle {
+    right: -8px;
+    left: auto;
+}
+
+.composer-resize-handle:hover,
+body.is-resizing-composer .composer-resize-handle {
+    background: rgba(255, 255, 255, 0.18);
+}
+
+body.is-resizing-composer {
+    cursor: ew-resize;
+    user-select: none;
+}
+
+.sidebar-header {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+#btnClearCompose {
+    width: 42px;
+    padding: 6px 4px;
+    font-size: 12px;
+    color: #fff;
+    background: rgba(255, 0, 0, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+#btnClearCompose:not(:disabled):hover {
+    background: rgba(255, 255, 255, 0.28);
+}
+
+#btnClearCompose:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.sidebar-header button {
+    padding: 12px 13px;
+    width: 42px;
+    border: none;
+    border-radius: var(--radius-m);
+    cursor: pointer;
+}
+
+/* 投稿欄 */
+.composer {
+    position: relative;
+    flex: 1;
+    margin-top: 12px;
+}
+
+.composer textarea {
+    width: 100%;
+    height: 508px;
+    resize: none;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    font-size: 16px;
+    line-height: 1.6;
+    padding: 12px 8px 8px;
+    border-radius: var(--radius-xl);
+}
+
+#charCount {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    font-size: 8px;
+    color: #666;
+    pointer-events: none;
+}
+
+/* ==============================
+   タイムライン
+============================== */
+.timeline-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background: var( --c-bg-main);
+    overflow: hidden;
+}
+
+.vertical-timeline {
+    flex: 1;
+    display: flex;
+    flex-direction: row;
+    gap: 14px;
+    overflow-x: auto;
+    align-items: stretch;
+    padding: 7px;
+}
+
+.timeline-controls {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 150px;
+    z-index: 100;
+}
+
+.timeline-controls button {
+    padding: 0.5rem 1rem;
+    font-size: 1.2rem;
+    border: none;
+    border-radius: var(--radius-l);
+    background: var(--c-accent);
+    color: var(--c-white);
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.timeline-controls button:hover {
+    background: var(--c-accent-dark);
+}
+
+/* ==============================
+   ノートカード
+============================== */
+.note {
+    display: inline-flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    height: 630px;
+    width: auto;
+    min-width: 100px;
+    max-width: 320px;
+    margin: 0;
+    padding: 14px;
+    border: 1px solid #242733;
+    border-radius: var(--radius-xl);
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    overflow: hidden;
+}
+
+.note .content {
+    flex: 1;
+    font-size: 16px;
+    line-height: 1.5;
+    padding: 2px;
+    color: var(--c-white);
+    word-break: break-word;
+    overflow: hidden;
+}
+
+.note .content .alert-eew {
+    color: #df4d4f;
+    font-weight: 700;
+}
+
+.note .meta {
+    display: flex;
+    gap: 8px;
+    font-size: 0.9em;
+    align-items: center;
+}
+
+.note .meta .author {
+    color: var(--c-white);
+    font-weight: bold;
+}
+
+.note .meta .author-link {
+    border: none;
+    padding: 4px 6px;
+    border-radius: var(--radius-m);
+    background: rgba(255, 255, 255, 0.24);
+    color: var(--c-white);
+    cursor: pointer;
+    font: inherit;
+}
+
+.note .meta .author-link:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+
+.note .meta .pubkey {
+    color: #1d357f;
+    cursor: copy;
+}
+
+.note .meta .time {
+    color: #eef3ff;
+}
+
+
+.note-icon-library {
+    position: absolute;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.note-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    margin: 12px 4px 0;
+    writing-mode: horizontal-tb;
+}
+
+.note-actions button {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border: 1px solid rgb(240 246 255 / 0.65);
+    border-radius: 50%;
+    color: var(--c-btn-blue);
+    background: rgb(230 239 255 / 0.65);
+    cursor: pointer;
+}
+
+.note-actions svg {
+    display: block;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+.note-actions button:focus-visible {
+    outline: 2px solid var(--c-white);
+    outline-offset: 2px;
+}
+
+@media (hover: hover) {
+    .note-actions button:hover:not(:disabled) {
+        background: #f0f6ff;
+    }
+}
+
+.note-actions button:disabled {
+    cursor: default;
+}
+
+.note-actions button:disabled:not([data-complete]) {
+    opacity: 0.55;
+}
+
+.note-actions .btn-reaction[data-complete] {
+    border-color: #ffe9b5;
+    background: #f5dfaa;
+    color: #6e421a;
+}
+
+.note-actions .btn-reaction[data-complete] svg {
+    fill: currentColor;
+}
+
+.note-actions .btn-repost[data-complete] {
+    border-color: #d6f7ee;
+    background: #c3eee4;
+    color: #20534c;
+}
+
+.note-actions .btn-repost[data-complete]::after {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    border: 1px solid #c3eee4;
+    border-radius: 50%;
+    background: #20534c;
+    color: #fff;
+    font: 700 10px/1 system-ui, sans-serif;
+    content: "✓";
+}
+
+.repost-alert {
+    color: #004567;
+    border-right: 1.5px solid #004567;
+}
+
+/* ==============================
+   設定パネル
+============================== */
+.menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    background: rgba(18, 23, 38, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+}
+
+.menu-backdrop.is-open {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.settings-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: 1000;
+    width: min(420px, 92vw);
+    height: 100dvh;
+    max-height: 100dvh;
+    transform: translateX(100%);
+    transition: transform 0.28s ease;
+    pointer-events: none;
+}
+
+
+.settings-panel.is-open {
+    transform: translateX(0);
+    pointer-events: auto;
+}
+
+.settings-panel-inner {
+    height: 100%;
+    padding: 24px 20px calc(56px + env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, var(--c-accent-light), var(--c-accent), var(--c-accent-dark));
+    color: var(--c-white);
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.28);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    overflow-y: auto;
+   -webkit-overflow-scrolling: touch;
+}
+
+.settings-panel-header,
+.settings-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.settings-kicker {
+    margin: 0 0 6px;
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.settings-panel-header h2,
+.settings-section h3 {
+    margin: 0;
+}
+
+.settings-close,
+.settings-section-header button,
+#btnAddRelay,
+#btnAddNgWord,
+#btnAddBlockedPubkey {
+    padding: 6px 12px;
+    border: none;
+    border-radius: var(--radius-m);
+    cursor: pointer;
+    color: var(--c-white);
+    transition: background 0.2s, transform 0.2s;
+}
+
+.settings-close {
+    background: var(--c-danger);
+}
+
+.settings-close:hover {
+    background: var(--c-danger-dark);
+}
+
+.settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: var(--radius-xl);
+    background: rgba(0, 0, 0, 0.14);
+    backdrop-filter: blur(6px);
+}
+
+#btnAddRelay,
+#btnAddNgWord,
+#btnAddBlockedPubkey {
+    background: var(--c-btn-blue);
+}
+
+#btnAddRelay:hover,
+#btnAddNgWord:hover,
+#btnAddBlockedPubkey:hover {
+    background: var(--c-btn-blue-hover);
+}
+
+#btnSaveRelays,
+#btnSaveNgWords,
+#btnSaveBlockedPubkeys {
+    background: var(--c-btn-blue-hover);
+}
+
+.relay-status {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* ==============================
+   リレーリスト
+============================== */
+#relayList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 300px;
+    overflow-y: auto;
+    padding: 8px;
+    border: 1px solid var(--c-gray);
+    border-radius: var(--radius-m);
+}
+.settings-select,
+.settings-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.settings-select select {
+    min-width: 64px;
+    padding: 4px 8px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--radius-m);
+    font: inherit;
+}
+
+.settings-toggle {
+    cursor: pointer;
+}
+
+.settings-toggle input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.settings-toggle-slider {
+    position: relative;
+    flex: 0 0 46px;
+    width: 46px;
+    height: 24px;
+    border-radius: 999px;
+    background: #b8b8b8;
+    transition: background 0.2s ease;
+}
+
+.settings-toggle-slider::before {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.2s ease;
+}
+
+.settings-toggle input:checked + .settings-toggle-slider {
+    background: #465b95;
+}
+
+.settings-toggle input:checked + .settings-toggle-slider::before {
+    transform: translateX(22px);
+}
+
+.relay-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.relay-status {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+}
+
+.relay-row input {
+    flex: 1;
+    padding: 4px 6px;
+    font-size: 0.9rem;
+    border-radius: var(--radius-m);
+}
+
+.relay-row button {
+    padding: 2px 6px;
+    font-size: 0.8rem;
+    border: none;
+    border-radius: var(--radius-s);
+    cursor: pointer;
+    background: var(--c-danger);
+    color: var(--c-white);
+}
+
+.relay-row button:hover {
+    background: var(--c-danger-dark);
+}
+
+.relay-add-area,
+.ng-add-area {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+    border-top: 1px solid var(--c-border);
+    padding-top: 10px;
+}
+
+.relay-add-area input,
+.ng-add-area input {
+    flex: 1;
+}
+
+/* ==============================
+   NGワード / 遮断公開鍵
+============================== */
+#ngWordList,
+#blockedPubkeyList {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 6px;
+    padding-right: 6px;
+    max-height: 280px;
+    overflow-y: auto;
+}
+
+#ngWordList::-webkit-scrollbar,
+#blockedPubkeyList::-webkit-scrollbar {
+    width: 6px;
+}
+
+#ngWordList::-webkit-scrollbar-thumb,
+#blockedPubkeyList::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 4px;
+}
+
+.ng-word-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: var(--radius-m);
+    padding: 6px 8px;
+}
+
+.ng-word-item input {
+    flex: 1;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: var(--radius-s);
+    padding: 4px 6px;
+    font-size: 0.9rem;
+    color: #333;
+}
+
+.ng-word-item button {
+    background: #ff7070;
+    border: none;
+    border-radius: var(--radius-s);
+    color: var(--c-white);
+    padding: 2px 6px;
+    font-size: 0.8rem;
+}
+
+.ng-word-item button:hover {
+    background: #e24b4b;
+}
+
+/* ==============================
+   投稿カード補助
+============================== */
+.note-header {
+    display: flex;
+    align-items: center;
+    margin-bottom: 5px;
+}
+
+.profile-icon {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    margin-right: 8px;
+    object-fit: cover;
+    border: 1px solid #ddd;
+}
+
+.author-name {
+    font-weight: bold;
+    color: #444;
+}
+
+.pubkey-short {
+    font-size: 0.8em;
+    color: #fff;
+    margin-left: 5px;
+}
+
+.reply-context {
+    margin-top: 8px;
+    padding: 8px;
+    border-inline-start: 3px solid #004567;
+    background: rgb(0 69 103 / 0.18);
+    color: #eaf7fb;
+    overflow: hidden;
+}
+
+.reply-context > span {
+    font-size: 0.78em;
+    font-weight: 700;
+}
+
+.embedded-note {
+    margin-top: 12px;
+    padding: 10px;
+    border: 1px solid #c9bba9;
+    border-radius: 8px;
+    background: rgb(255 255 255 / 0.72);
+    color: #221f1c;
+    overflow: hidden;
+}
+
+.embedded-content {
+    max-height: none;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.92em;
+}
+
+.embedded-meta {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+    font-size: 0.78em;
+    color: #665d52;
+}
+
+.profile-page {
+    display: none;
+    flex: 1;
+    padding: 20px 18px 24px;
+    background: #5d98ba;
+    overflow: hidden;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
+    gap: 20px;
+    min-width: 0;
+    min-height: calc(100vh - 130px);
+}
+
+.profile-page[aria-hidden="false"] {
+    display: grid;
+    grid-template-columns: minmax(540px, 0.9fr) minmax(0, 1.1fr);
+    align-items: stretch;
+    gap: 20px;
+    min-height: calc(100vh - 130px);
+}
+
+.profile-info {
+    display: grid;
+    grid-template-columns: minmax(160px, 220px) 256px;
+    grid-template-areas:
+        "heading heading"
+        "pubkey pubkey"
+        "bio bio";
+    gap:12px 20px;
+    margin-top:-20px;
+    align-items:start;
+    overflow: hidden;
+}
+
+.profile-heading {
+    grid-area: heading;
+    display: flex;
+    align-items: flex-start;
+    gap: 20px;
+}
+
+.profile-name {
+    justify-self: start;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    font-family: "Sawarabi Mincho", serif;
+    font-size: 40px;
+    line-height: 1.15;
+    color: #324a68;
+    letter-spacing: 0.08em;
+    max-height: 300px;
+    max-width: 220px;
+    overflow: hidden;
+    margin: 30px 0 0 50px;
+}
+
+.profile-icon-shell {
+    justify-self: start;
+    position: relative;
+    width: 256px;
+    height: 256px;
+    flex: none;
+    margin-top: 30px;
+    transform: none;
+}
+
+.profile-icon-large,
+.profile-icon-fallback {
+    position: absolute;
+    inset: 0;
+    width: 256px;
+    height: 256px;
+    border-radius: 50%;
+    background: linear-gradient(180deg, #7896d0, #4d618a);
+    border: 4px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 16px 32px rgba(49, 64, 96, 0.22);
+    object-fit: cover;
+}
+
+.profile-bio {
+    grid-area: bio;
+    max-width: none;
+    width: 100%;
+    height: 270px;
+    padding: 14px;
+    margin-top: 0;
+    border-radius: var(--radius-xl);
+    background: rgba(255, 255, 255, 0.18);
+    color: #233245;
+    line-height: 1.8;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+
+.profile-timeline {
+    display: flex;
+    flex-direction: row;
+    gap: 12px;
+    min-width: 0;
+    min-height: 0;
+    padding: 4px 0 28px 7px;
+    border-top: none;
+    align-content: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-left: 0;
+}
+
+.profile-timeline .note {
+    height: 600px;
+}
+
+.profile-pubkey {
+    grid-area: pubkey;
+    color: #5a6480;
+    font-size: 0.9rem;
+    word-break: break-all;
+    margin: 0;
+    padding: 4px 10px;
+}
+
+/* ==============================
+   フッター
+============================== */
+footer {
+    height: 30px;
+    padding: 16px;
+    text-align: center;
+    background: var(--c-bg-main);
+}
+
+@media (max-width: 768px) {
+    .note-actions button {
+        width: 44px;
+        height: 44px;
+    }
+
+    .profile-page[aria-hidden="false"] {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 10px;
+        overflow-y: auto;
+        min-height: 0;
+}
+
+    .profile-info {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        overflow:visible;
+        gap: 8px;
+        margin-top: 0;
+        min-height: 0;
+        width: 100%;
+}
+
+    .profile-heading {
+        display: flex;
+        align-items: flex-start;
+        justify-content: flex-start;
+        gap: 10px;
+        width: 100%;
+}
+
+    .profile-name {
+        flex: 0 0 90px;
+        max-width: 90px;
+        overflow: hidden;
+        grid-area: auto;
+        margin: 0;
+        font-size: 24px;
+        height: 110px;
+        min-height: 110px;
+        max-height: 110px;
+        max-width: 90px;
+        overflow: hidden;
+}
+
+    .profile-icon-shell {
+        grid-area: auto;
+        width: 96px;
+        height: 96px;
+        flex: 0 0 72px;
+        margin-top: 0;
+        margin-left: 50px;
+        transform: none;
+}
+
+    .profile-icon-large,
+    .profile-icon-fallback {
+        width: 96px;
+        height: 96px;
+}
+
+    .profile-bio {
+        grid-area: auto;
+        width: min(260px, 78vw);
+        height: 96px;
+        padding: 10px;
+        margin-top: 0;
+        line-height: 1.55;
+        font-size: 0.9rem;
+        align-self: flex-start;
+}
+
+    .profile-pubkey {
+        grid-area: auto;
+        width: min(260px, 78vw);
+        font-size: 0.72rem;
+        margin: 0;
+        padding: 0;
+}
+
+    .profile-timeline {
+        display: flex;
+        flex-direction: row;
+        align-items: stretch;
+        gap: 6px;
+        width: 100%;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 10px 0 8px;
+}
+
+    .profile-timeline .note {
+        flex: 0 0 auto;
+        width: fit-content;
+        max-width: 300px;
+        height: 360px;
+        min-height: 360px;
+        max-height: 360px;
+        writing-mode: vertical-rl;
+}
+}

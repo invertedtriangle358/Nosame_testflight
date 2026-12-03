@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>野雨 - Nosame -</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Sawarabi+Mincho&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <svg class="note-icon-library" width="0" height="0" aria-hidden="true" focusable="false">
+    <symbol id="note-icon-reaction" viewBox="0 0 24 24">
+      <path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z" />
+    </symbol>
+    <symbol id="note-icon-reply" viewBox="0 0 24 24">
+      <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+      <path d="m9 17-5-5 5-5" />
+    </symbol>
+    <symbol id="note-icon-thread" viewBox="0 0 24 24">
+      <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+      <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" />
+    </symbol>
+    <symbol id="note-icon-quote" viewBox="0 0 24 24">
+      <path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" />
+      <path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" />
+    </symbol>
+    <symbol id="note-icon-repost" viewBox="0 0 24 24">
+      <path d="m2 9 3-3 3 3" />
+      <path d="M13 18H7a2 2 0 0 1-2-2V6" />
+      <path d="m22 15-3 3-3-3" />
+      <path d="M11 6h6a2 2 0 0 1 2 2v10" />
+    </symbol>
+  </svg>
+
+  <div id="menuBackdrop" class="menu-backdrop" aria-hidden="true"></div>
+
+  <header>
+    <h1 id="appTitle" class="sawarabi-mincho-regular title-ruby" tabindex="0" role="button" aria-label="トップに戻る">
+      <ruby>
+        野雨<rt>-Nosame-</rt>
+      </ruby>
+    </h1>
+    <div class="header-actions">
+      <button
+        id="btnMenu"
+        class="menu-toggle"
+        type="button"
+        aria-label="設定を開く"
+        aria-expanded="false"
+        aria-controls="settingsPanel"
+      >
+        三
+      </button>
+    </div>
+  </header>
+
+  <main id="appMain">
+    <aside id="settingsPanel" class="settings-panel" aria-hidden="true">
+      <div
+        class="settings-panel-inner"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settingsPanelTitle"
+      >
+        <div class="settings-panel-header">
+          <div>
+            <p class="settings-kicker">Customize</p>
+            <h2 id="settingsPanelTitle" tabindex="-1">設定</h2>
+          </div>
+          <button id="btnCloseMenu" class="settings-close" type="button" aria-label="設定を閉じる">×</button>
+        </div>
+
+        <section class="settings-section" aria-labelledby="relaySectionTitle">
+          <div class="settings-section-header">
+            <h3 id="relaySectionTitle">接続</h3>
+            <button id="btnSaveRelays" type="button">保存</button>
+          </div>
+
+          <div id="relayList"></div>
+
+          <div class="relay-add-area">
+            <input id="relayInput" type="text" placeholder="wss://example.com" aria-label="リレーURL" />
+            <button id="btnAddRelay" type="button">追加</button>
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="ngSectionTitle">
+          <div class="settings-section-header">
+            <h3 id="ngSectionTitle">禁句</h3>
+            <button id="btnSaveNgWords" type="button">保存</button>
+          </div>
+
+          <div id="ngWordList" class="ng-list"></div>
+
+          <div class="ng-add-area">
+            <input id="ngWordInput" type="text" placeholder="NGワードを追加" aria-label="NGワード" />
+            <button id="btnAddNgWord" type="button">追加</button>
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="displaySectionTitle">
+          <div class="settings-section-header">
+            <h3 id="displaySectionTitle">表示</h3>
+          </div>
+
+          <label class="settings-select">
+            <span>投稿欄の位置</span>
+            <select id="composerSideInput">
+              <option value="right">右</option>
+              <option value="left">左</option>
+            </select>
+          </label>
+
+          <label class="settings-toggle">
+            <span>閲覧注意を非表示</span>
+            <input id="hideContentWarningsInput" type="checkbox" role="switch" />
+            <span class="settings-toggle-slider" aria-hidden="true"></span>
+          </label>
+        </section>
+
+        <section class="settings-section" aria-labelledby="blockSectionTitle">
+          <div class="settings-section-header">
+            <h3 id="blockSectionTitle">遮断</h3>
+            <button id="btnSaveBlockedPubkeys" type="button">保存</button>
+          </div>
+
+          <div id="blockedPubkeyList" class="ng-list"></div>
+
+          <div class="ng-add-area">
+            <input id="blockedPubkeyInput" type="text" placeholder="NG公開鍵を追加" aria-label="NG公開鍵" />
+            <button id="btnAddBlockedPubkey" type="button">追加</button>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <aside class="sidebar">
+      <div id="composerResizeHandle" class="composer-resize-handle" aria-hidden="true"></div>
+      <div class="sidebar-header">
+        <button id="btnPublish" type="button" aria-label="投稿する">投稿</button>
+        <button id="btnClearCompose" type="button" aria-label="投稿内容を消去">消去</button>
+      </div>
+
+      <div class="composer">
+        <textarea id="compose" placeholder="本文を入力......" aria-label="投稿本文"></textarea>
+        <small id="charCount">0 / 108</small>
+      </div>
+    </aside>
+
+    <section class="timeline-wrap">
+      <div class="timeline-controls">
+        <button id="scrollLeft" type="button" aria-label="左へスクロール">←</button>
+        <button id="scrollRight" type="button" aria-label="右へスクロール">→</button>
+      </div>
+      <div id="timeline" class="vertical-timeline empty" aria-live="polite"></div>
+    </section>
+
+    <section id="profilePage" class="profile-page" aria-hidden="true">
+
+  <div class="profile-info">
+    <div class="profile-heading">
+      <div id="profileName" class="profile-name"></div>
+      <div class="profile-icon-shell">
+        <div id="profileIconFallback"
+             class="profile-icon-fallback"
+             title="公開鍵をコピー"></div>
+        <img id="profileIcon"
+             class="profile-icon-large"
+             alt="プロフィール画像"
+             title="公開鍵をコピー"
+             hidden />
+      </div>
+    </div>
+    <div id="profileBio" class="profile-bio"></div>
+    <div id="profilePubkey" class="profile-pubkey"></div>
+  </div>
+  <div id="profileTimeline"
+       class="vertical-timeline profile-timeline"
+       aria-live="polite"></div>
+</section>
+  </main>
+
+  <footer></footer>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
