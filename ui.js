@@ -716,7 +716,7 @@ export class UIManager {
         this._renderEventInto(this.dom.timeline, ev);
 
         if (this.profilePubkey && ev.pubkey === this.profilePubkey) {
-            this._renderEventInto(this.dom.profileTimeline, ev);
+            this._renderProfileEvent(ev);
         }
     }
 
@@ -727,7 +727,7 @@ export class UIManager {
         this.client.requestProfiles([ev.pubkey]);
 
         if (this.profilePubkey && ev.pubkey === this.profilePubkey && !this._shouldHideEvent(ev)) {
-            this._renderEventInto(this.dom.profileTimeline, ev);
+            this._renderProfileEvent(ev);
         }
     }
 
@@ -780,17 +780,56 @@ export class UIManager {
         this._scrollTimelineToLatest();
     }
 
-    _renderProfileTimeline(events, scrollLeft = this.dom.profileTimeline?.scrollLeft ?? 0) {
+    _captureProfileScroll(view) {
+        const { scrollLeft = 0, scrollWidth = 0, clientWidth = 0 } = view;
+        if (scrollLeft >= scrollWidth - clientWidth - 10) return { atRight: true };
+
+        const viewportLeft = view.getBoundingClientRect().left;
+        for (const card of view.children) {
+            const rect = card.getBoundingClientRect();
+            if (rect.right > viewportLeft) {
+                return { scrollLeft, cardId: card.dataset.id, offset: rect.left - viewportLeft };
+            }
+        }
+        return { scrollLeft };
+    }
+
+    _restoreProfileScroll(view, state) {
+        if (state.atRight) {
+            view.scrollLeft = view.scrollWidth ?? 0;
+            return;
+        }
+
+        const card = state.cardId ? view.querySelector(`[data-id="${CSS.escape(state.cardId)}"]`) : null;
+        if (card) {
+            const offset = card.getBoundingClientRect().left - view.getBoundingClientRect().left;
+            view.scrollLeft += offset - state.offset;
+        } else {
+            view.scrollLeft = state.scrollLeft;
+        }
+    }
+
+    _renderProfileEvent(event) {
         const view = this.dom.profileTimeline;
         if (!view) return;
 
+        const scrollState = this._captureProfileScroll(view);
+        this._renderEventInto(view, event);
+        this._restoreProfileScroll(view, scrollState);
+    }
+
+    _renderProfileTimeline(events, { openAtLatest = false } = {}) {
+        const view = this.dom.profileTimeline;
+        if (!view) return;
+
+        const scrollState = openAtLatest ? { atRight: true } : this._captureProfileScroll(view);
         view.innerHTML = "";
         if (this.profilePubkey) {
             events
                 .filter((event) => event.pubkey === this.profilePubkey)
                 .forEach((event) => this._renderEventInto(view, event));
         }
-        view.scrollLeft = scrollLeft;
+        this._restoreProfileScroll(view, scrollState);
     }
 
     _isMutedEvent(event) {
@@ -915,23 +954,18 @@ export class UIManager {
             }
         };
         
-        const newestFirst = view === this.dom.profileTimeline;
-        const atProfileStart = newestFirst && view.scrollLeft === 0;
-        const insertBefore = [...view.querySelectorAll(".note")].find((node) => {
-            const order = this._compareEvents({
+        const insertBefore = [...view.querySelectorAll(".note")].find((node) =>
+            this._compareEvents({
                 created_at: Number(node.dataset.createdAt || 0),
                 id: node.dataset.id,
-            }, ev);
-            return newestFirst ? order < 0 : order > 0;
-        });
+            }, ev) > 0
+        );
 
         if (insertBefore) {
             view.insertBefore(el, insertBefore);
         } else {
             view.appendChild(el);
         }
-
-        if (atProfileStart) view.scrollLeft = 0;
     }
 
     _renderNoteAction(action, isComplete = false) {
@@ -1149,7 +1183,7 @@ export class UIManager {
         const visibleEvents = this.events.filter((event) =>
             event.pubkey === pubkey && !this._shouldHideEvent(event)
         );
-        this._renderProfileTimeline(visibleEvents, 0);
+        this._renderProfileTimeline(visibleEvents, { openAtLatest: true });
     }
 
     _renderProfileDetails(pubkey) {
@@ -1271,8 +1305,8 @@ export class UIManager {
 
         return safe
             .replace(
-                /【緊急地震速報】/g,
-                '<span class="alert-eew">【緊急地震速報】</span>'
+                /▽地震情報/g,
+                '<span class="alert-eew">▽地震情報</span>'
             )
             .replace(/\n/g, "<br>");
         }
