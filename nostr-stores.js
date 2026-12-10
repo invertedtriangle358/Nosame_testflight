@@ -1,5 +1,25 @@
 import { CONFIG, NOSTR_KINDS } from "./config.js";
 
+export function parseRelayUrl(value) {
+    if (typeof value !== "string" || value.length > 2048) return null;
+    try {
+        const url = new URL(value);
+        return url.protocol === "wss:" && !url.username && !url.password && !url.hash ? url : null;
+    } catch {
+        return null;
+    }
+}
+
+export function normalizeProfilePictureUrl(value) {
+    if (typeof value !== "string" || value.length > 2048) return "";
+    try {
+        const url = new URL(value);
+        return url.protocol === "https:" && !url.username && !url.password ? url.href : "";
+    } catch {
+        return "";
+    }
+}
+
 export const STORAGE_SCHEMA_VERSION = 1;
 
 export const STORAGE_VERSION_KEY =
@@ -174,6 +194,7 @@ export class StorageManager {
         const seen = new Set();
 
         relays.forEach((value) => {
+            if (result.length >= CONFIG.MAX_RELAYS) return;
             if (typeof value !== "string") {
                 return;
             }
@@ -184,24 +205,12 @@ export class StorageManager {
                 return;
             }
 
-            try {
-                const parsed = new URL(relay);
-
-                if (parsed.protocol !== "wss:") {
-                    return;
-                }
-
-                const key = parsed.href.replace(/\/+$/, "");
-
-                if (seen.has(key)) {
-                    return;
-                }
-
-                seen.add(key);
-                result.push(relay);
-            } catch {
-                // 古いデータや破損データの不正なURLは無視する
-            }
+            const parsed = parseRelayUrl(relay);
+            if (!parsed) return;
+            const key = parsed.href.replace(/\/+$/, "");
+            if (seen.has(key)) return;
+            seen.add(key);
+            result.push(relay);
         });
 
         return result;
@@ -293,6 +302,14 @@ export class StorageManager {
         this._save("composerSide", side === "left" ? "left" : "right");
     }
 
+    getLoadExternalProfileImages() {
+        return this._load("loadExternalProfileImages", false) === true;
+    }
+
+    saveLoadExternalProfileImages(enabled) {
+        this._save("loadExternalProfileImages", enabled === true);
+    }
+
     getHideContentWarnings() {
         const value = this._load(
             "hideContentWarnings",
@@ -324,26 +341,28 @@ export class ProfileStore {
     upsertMetadata(event) {
         if (!event?.pubkey || event.kind !== NOSTR_KINDS.METADATA) return null;
 
-        let parsed = {};
+        let parsed;
         try {
             parsed = JSON.parse(event.content ?? "{}");
         } catch {
-            parsed = {};
+            return null;
         }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+        const fields = ["displayName", "display_name", "name", "about", "picture"];
+        if (fields.some((key) => Object.hasOwn(parsed, key) && typeof parsed[key] !== "string")) return null;
 
         const next = {
             pubkey: event.pubkey,
             created_at: event.created_at ?? 0,
-            displayName: this._pickDisplayName(parsed, event.pubkey),
-            about: typeof parsed.about === "string" ? parsed.about.trim() : "",
-            picture: typeof parsed.picture === "string" ? parsed.picture.trim() : "",
+            id: event.id,
+            displayName: this._pickDisplayName(parsed, event.pubkey).slice(0, 128),
+            about: parsed.about?.trim().slice(0, 2048) ?? "",
+            picture: normalizeProfilePictureUrl(parsed.picture),
         };
 
         const prev = this.metadataByPubkey.get(event.pubkey);
-        if (prev && (prev.created_at ?? 0) > next.created_at) {
-            this._trimMetadataCache();
-            return prev;
-        }
+        if (prev && (prev.created_at > next.created_at ||
+            (prev.created_at === next.created_at && prev.id <= next.id))) return null;
 
         this.metadataByPubkey.delete(event.pubkey);
         this.metadataByPubkey.set(event.pubkey, next);

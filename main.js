@@ -21,18 +21,16 @@ window.addEventListener("DOMContentLoaded", async () => {
     };
 
     client.onProfileEventCallback = (event) => {
-        client.requestProfiles([event.pubkey]);
-        ui.renderProfileEvent(event);
-　　};
+        ui.bufferEvent(event, { profile: true });
+    };
     
     client.onReferencedEventCallback = (event) => {
-        client.requestProfiles([event.pubkey]);
         ui.storeReferencedEvent(event);
     }; 
     
     client.onMetadataCallback = (event) => {
         const profile = profiles.upsertMetadata(event);
-        if (profile) ui.refreshProfileData(profile.pubkey);
+        if (profile) ui.bufferProfileRefresh(profile.pubkey);
     };
     
     client.onStatusCallback = () => ui.settingsHandler.updateRelayList();
