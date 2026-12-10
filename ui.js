@@ -1,6 +1,7 @@
 import { CONFIG, NOSTR_KINDS, UI_STRINGS } from "./config.js";
 import { EventReference } from "./event-reference.js";
 import { NostrCodec } from "./nostr-codec.js";
+import { normalizeProfilePictureUrl, parseRelayUrl } from "./nostr-stores.js";
 
 const NOTE_ACTION_LABELS = {
     reaction: { label: "リアクション", completed: "リアクション済み" },
@@ -37,11 +38,20 @@ export class SettingsUIHandler {
             this.storage.saveHideContentWarnings(e.target.checked);
             this.ui.rerenderTimelines();
         });
+        this.dom.inputs.loadExternalProfileImages?.addEventListener("change", (e) => {
+            this.storage.saveLoadExternalProfileImages(e.target.checked);
+            this.ui.refreshProfilePicture();
+        });
     }
 
     syncContentWarningToggle() {
         if (!this.dom.inputs.hideContentWarnings) return;
         this.dom.inputs.hideContentWarnings.checked = this.storage.getHideContentWarnings();
+    }
+
+    syncProfileImageToggle() {
+        if (!this.dom.inputs.loadExternalProfileImages) return;
+        this.dom.inputs.loadExternalProfileImages.checked = this.storage.getLoadExternalProfileImages();
     }
 
     syncComposerSide() {
@@ -97,12 +107,7 @@ export class SettingsUIHandler {
     }
 
     _isValidRelayUrl(url) {
-        try {
-            const parsed = new URL(url);
-            return parsed.protocol === "wss:";
-        } catch {
-            return false;
-        }
+        return parseRelayUrl(url) !== null;
     }
 
     _relayKey(url) {
@@ -116,6 +121,10 @@ export class SettingsUIHandler {
         const urls = [...container.querySelectorAll(".relay-url-input")]
             .map((input) => input.value.trim())
             .filter(Boolean);
+        if (urls.length > CONFIG.MAX_RELAYS) {
+            alert(UI_STRINGS.TOO_MANY_RELAYS);
+            return null;
+        }
         const seen = new Set();
         const relays = [];
 
@@ -206,6 +215,10 @@ export class SettingsUIHandler {
 
         const relays = this._getDraftRelays();
         if (!relays) return;
+        if (relays.length >= CONFIG.MAX_RELAYS) {
+            alert(UI_STRINGS.TOO_MANY_RELAYS);
+            return;
+        }
 
         const key = this._relayKey(url);
         if (relays.some((relay) => this._relayKey(relay) === key)) {
@@ -293,6 +306,8 @@ export class UIManager {
 
         this.eventBuffer = [];
         this.bufferTimer = null;
+        this.referencedEventsDirty = false;
+        this.profileRefreshQueue = new Set();
         this.settingsHandler = null;
         this.events = [];
         this.timelineEventIds = new Set();
@@ -351,6 +366,7 @@ export class UIManager {
                 blockedPubkey: $("blockedPubkeyInput"),
                 composerSide: $("composerSideInput"),
                 hideContentWarnings: $("hideContentWarningsInput"),
+                loadExternalProfileImages: $("loadExternalProfileImagesInput"),
             },
             lists: {
                 relays: $("relayList"),
@@ -379,6 +395,7 @@ export class UIManager {
             this.settingsHandler.updateNgList();
             this.settingsHandler.updateBlockedPubkeyList();
             this.settingsHandler.syncContentWarningToggle();
+            this.settingsHandler.syncProfileImageToggle();
             this.settingsHandler.syncComposerSide();
         });
 
@@ -652,27 +669,46 @@ export class UIManager {
         }
     }
 
-    bufferEvent(event) {
-        this.eventBuffer.push(event);
+    bufferEvent(event, { profile = false } = {}) {
+        if (this.eventBuffer.length >= CONFIG.MAX_EVENT_BUFFER_SIZE) this.eventBuffer.shift();
+        this.eventBuffer.push({ event, profile });
+        this._scheduleBufferFlush();
+    }
+
+    bufferProfileRefresh(pubkey) {
+        this.profileRefreshQueue.add(pubkey);
+        if (this.profileRefreshQueue.size > CONFIG.MAX_PROFILE_CACHE) {
+            this.profileRefreshQueue.delete(this.profileRefreshQueue.values().next().value);
+        }
+        this._scheduleBufferFlush();
+    }
+
+    _scheduleBufferFlush() {
         if (this.bufferTimer) return;
 
         this.bufferTimer = setTimeout(() => this._flushBuffer(), CONFIG.EVENT_BUFFER_FLUSH_TIME_MS);
     }
 
     _flushBuffer() {
-        const timelineView = this.dom.timeline;
-        if (!timelineView) return;
+        clearTimeout(this.bufferTimer);
+        this.bufferTimer = null;
+        const batch = this.eventBuffer;
+        this.eventBuffer = [];
+        const redraw = this.referencedEventsDirty;
+        this.referencedEventsDirty = false;
 
+        const timelineView = this.dom.timeline;
         const timelineState = this._captureScrollState(timelineView);
 
-        this.eventBuffer
-            .sort((a, b) => this._compareEvents(a, b))
-            .forEach((event) => this.renderEvent(event));
-
-        this.eventBuffer = [];
-        this.bufferTimer = null;
-
+        batch.sort((a, b) => this._compareEvents(a.event, b.event));
+        for (const { event, profile } of batch) {
+            if (profile) this.renderProfileEvent(event);
+            else this.renderEvent(event);
+        }
         this._restoreScrollState(timelineView, timelineState);
+        if (redraw) this.rerenderTimelines({ preserveScroll: true });
+        for (const pubkey of this.profileRefreshQueue) this.refreshProfileData(pubkey);
+        this.profileRefreshQueue.clear();
     }
 
     _storeEvent(ev) {
@@ -736,15 +772,13 @@ export class UIManager {
     }
 
     storeReferencedEvent(event) {
-        if (!event?.id) return;
-        if (this.referencedEvents.has(event.id)) {
-            this.referencedEvents.delete(event.id);
-        }
+        if (!event?.id || this.referencedEvents.has(event.id)) return;
 
         this.referencedEvents.set(event.id, event);
         this._trimReferencedEvents();
         this.client.requestProfiles([event.pubkey]);
-        this.rerenderTimelines();
+        this.referencedEventsDirty = true;
+        this._scheduleBufferFlush();
     }
 
     _trimReferencedEvents() {
@@ -753,7 +787,14 @@ export class UIManager {
         }
     }
     
-    rerenderTimelines() {
+    rerenderTimelines({ preserveScroll = false } = {}) {
+        const timeline = this.dom.timeline;
+        const scrollLeft = timeline?.scrollLeft;
+        const atLatest = this._captureScrollState(timeline)?.atRight;
+        const restore = () => {
+            if (timeline && preserveScroll && !atLatest) timeline.scrollLeft = scrollLeft;
+            else this._scrollTimelineToLatest();
+        };
         if (this.dom.timeline) {
             this.dom.timeline.innerHTML = "";
         }
@@ -767,7 +808,7 @@ export class UIManager {
                 .filter((event) => this._isEventInThread(event, this.threadRootId))
                 .sort((a, b) => this._compareEvents(a, b))
                 .forEach((event) => this._renderEventInto(this.dom.timeline, event));
-            this._scrollTimelineToLatest();
+            restore();
             return;
         }
 
@@ -777,7 +818,7 @@ export class UIManager {
                 this._renderEventInto(this.dom.timeline, event);
             });
 
-        this._scrollTimelineToLatest();
+        restore();
     }
 
     _captureProfileScroll(view) {
@@ -847,9 +888,9 @@ export class UIManager {
         }
         if (event.kind !== NOSTR_KINDS.REPOST) return false;
 
-        const targetId = EventReference.getRepostTargetId(event);
-        const target = this._findKnownEvent(targetId) ?? this._getVerifiedRepostContent(event);
-        return Boolean(target && this._isMutedEvent(target));
+        const known = this._findKnownEvent(EventReference.getRepostTargetId(event));
+        const target = this.client.getRepostTarget(event, known);
+        return target ? this._isMutedEvent(target) : Boolean(known || event.content.trim());
     }
     
     _renderEventInto(view, ev) {
@@ -862,15 +903,19 @@ export class UIManager {
         el.dataset.createdAt = String(ev.created_at);
 
         const reacted = this.client.reactedEventIds.has(ev.id);
-        const reposted = this.client.repostedEventIds.has(ev.id);
+        const repostTarget = ev.kind === NOSTR_KINDS.REPOST ? this._getRepostTarget(ev) : ev;
+        const reposted = Boolean(repostTarget && this.client.repostedEventIds.has(repostTarget.id));
         const profile = this.profiles.getProfile(ev.pubkey ?? "");
-        const embeddedEvent = this._getEmbeddedEvent(ev);
+        const embeddedEvent = this._getEmbeddedEvent(ev, repostTarget);
         const replyRef = EventReference.getReplyParent(ev);
         const rootRef = EventReference.getReplyRoot(ev);
-        const quoteRefs = EventReference.getQuoteReferences(ev);
+        const quoteRefs = ev.kind === NOSTR_KINDS.REPOST ?
+            (repostTarget ? [] : EventReference.getEventTagReferences(ev).slice(0, 1)) :
+            EventReference.getQuoteReferences(ev);
         const replyEvent = replyRef ? this._findKnownEvent(replyRef.id) : null;
         const requestedRefs = [...quoteRefs, replyRef, rootRef]
             .filter(Boolean)
+            .filter((ref) => !this._findKnownEvent(ref.id))
             .filter((ref, index, refs) => refs.findIndex((item) => item.id === ref.id) === index)
             .slice(0, CONFIG.MAX_EVENT_REFERENCE_REQUEST_IDS);
         if (requestedRefs.length > 0) {
@@ -941,7 +986,7 @@ export class UIManager {
 
             try {
                 const repostEvent =
-                    await this.client.sendRepost(ev);
+                    await this.client.sendRepost(repostTarget ?? ev);
 
                 if (repostEvent) {
                     this.renderEvent(repostEvent);
@@ -1077,22 +1122,9 @@ export class UIManager {
             .length;
     }
 
-    _getVerifiedRepostContent(event) {
-        if (event?.kind !== NOSTR_KINDS.REPOST) return null;
-
-        let reposted;
-        try {
-            reposted = JSON.parse(event.content ?? "{}");
-        } catch {
-            return null;
-        }
-
-        if (!this.client.validator?.isEventAuthentic(reposted)) return null;
-
-        const targetId = EventReference.getRepostTargetId(event);
-        if (targetId && reposted.id.toLowerCase() !== targetId) return null;
-
-        return reposted;
+    _getRepostTarget(event) {
+        const known = this._findKnownEvent(EventReference.getRepostTargetId(event));
+        return this.client.getRepostTarget(event, known);
     }
 
     _shouldHideEmbeddedEvent(event) {
@@ -1107,10 +1139,9 @@ export class UIManager {
         return event?.content ?? "";
     }
 
-    _getEmbeddedEvent(event) {
+    _getEmbeddedEvent(event, repostTarget = null) {
         if (event?.kind === NOSTR_KINDS.REPOST) {
-            const reposted = this._getVerifiedRepostContent(event);
-            if (reposted && !this._shouldHideEmbeddedEvent(reposted)) return reposted;
+            return this._shouldHideEmbeddedEvent(repostTarget) ? null : repostTarget;
         }
 
         const [ref] = EventReference.getQuoteReferences(event);
@@ -1142,7 +1173,7 @@ export class UIManager {
         this.profilePubkey = null;
 
         this.client.stopProfileNotes();
-        this.client.requestEvents([rootRef.id]);
+        this.client.requestEvents([rootRef.id], { priority: true });
         this.client.requestThread(rootRef.id);
 
         this.dom.profilePage.hidden = true;
@@ -1152,6 +1183,7 @@ export class UIManager {
         );
 
         this.dom.timeline.style.display = "flex";
+        this.refreshProfilePicture();
         this.rerenderTimelines();
     }
 
@@ -1172,7 +1204,7 @@ export class UIManager {
 
         this.threadRootId = null;
         this.profilePubkey = pubkey;
-        this.client.requestProfiles([pubkey]);
+        this.client.requestProfiles([pubkey], { priority: true });
         this.client.requestProfileNotes(pubkey);
 
         this.dom.timeline.style.display = "none";
@@ -1191,28 +1223,40 @@ export class UIManager {
         this.dom.profile.name.textContent = (profile.displayName || "").slice(0, 8);
         this.dom.profile.bio.textContent = profile.about || "";
         this.dom.profile.pubkey.textContent = this._formatNpub(pubkey).npub;
-        this.dom.profile.iconFallback.textContent = "";
+        this.refreshProfilePicture();
+    }
 
-        if (profile.picture) {
-            this.dom.profile.icon.src = profile.picture;
-            // ✅ 修正：エラーハンドリング改善
-            this.dom.profile.icon.onerror = () => {
-                if (this.dom.profile.iconFallback) {
-                    this.dom.profile.icon.hidden = true;
-                    this.dom.profile.iconFallback.hidden = false;
-                    this.dom.profile.iconFallback.textContent = 
-                        profile.displayName?.[0]?.toUpperCase() ?? "?";
-                }
-            };
-            this.dom.profile.icon.hidden = false;
-            this.dom.profile.iconFallback.hidden = true;
-        } else {
-            this.dom.profile.icon.removeAttribute("src");
-            this.dom.profile.icon.onerror = null;
-            this.dom.profile.icon.hidden = true;
-            this.dom.profile.iconFallback.hidden = false;
-        }
+    refreshProfilePicture() {
+        const icon = this.dom.profile?.icon;
+        const fallback = this.dom.profile?.iconFallback;
+        if (!icon || !fallback) return;
 
+        const profile = this.profilePubkey ? this.profiles.getProfile(this.profilePubkey) : null;
+        const url = profile && this.storage.getLoadExternalProfileImages() ?
+            normalizeProfilePictureUrl(profile.picture) : "";
+        fallback.textContent = profile?.displayName?.[0]?.toUpperCase() ?? "?";
+        const current = icon.getAttribute("src");
+        if (url && current === url) return;
+
+        icon.onload = null;
+        icon.onerror = null;
+        icon.removeAttribute("src");
+        icon.hidden = true;
+        fallback.hidden = false;
+        if (!url) return;
+
+        icon.referrerPolicy = "no-referrer";
+        icon.onload = () => {
+            if (icon.getAttribute("src") !== url) return;
+            icon.hidden = false;
+            fallback.hidden = true;
+        };
+        icon.onerror = () => {
+            if (icon.getAttribute("src") !== url) return;
+            icon.hidden = true;
+            fallback.hidden = false;
+        };
+        icon.src = url;
     }
 
     showTimeline() {
@@ -1222,6 +1266,7 @@ export class UIManager {
         this.dom.profilePage.hidden = true;
         this.dom.profilePage.setAttribute("aria-hidden", "true");
         this.dom.timeline.style.display = "flex";
+        this.refreshProfilePicture();
         this.rerenderTimelines();
         this._scrollTimelineToLatest();
 

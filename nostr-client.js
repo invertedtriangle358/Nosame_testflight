@@ -1,10 +1,14 @@
 import { CONFIG, NOSTR_KINDS, UI_STRINGS } from "./config.js";
 import { EventReference } from "./event-reference.js";
+import { RelayInbox } from "./relay-inbox.js";
 
 export class NostrClient {
-    constructor(storage, validator) {
+    constructor(storage, validator, { now = Date.now } = {}) {
         this.storage = storage;
         this.validator = validator;
+        this.now = now;
+        this.inbox = new RelayInbox((data, ws) => this._processMessage(data, ws));
+        this.homeSubscriptions = new WeakMap();
 
         this.sockets = [];
         this.subId = null;
@@ -62,6 +66,9 @@ export class NostrClient {
         };
 
         ws.onclose = () => {
+            this.inbox.drop(ws);
+            this.homeSubscriptions.delete(ws);
+            if (ws._intentionalClose) return;
             console.log("Relay disconnected:", ws._relayUrl);
 
             // ACKを返す前に切断されたリレーを失敗として記録
@@ -72,12 +79,6 @@ export class NostrClient {
             this._drainOneShotSubscriptionQueue();
 
             this._notifyStatus();
-
-            if (ws._intentionalClose) {
-                this.reconnectAttempts.delete(ws._relayUrl);
-                this._clearReconnectTimer(ws._relayUrl);
-                return;
-            }
 
             this._scheduleReconnect(ws._relayUrl);
         };
@@ -103,6 +104,7 @@ export class NostrClient {
         );
 
         this._requeueOneShotSubscriptions();
+        this.inbox.clear();
         this._clearReconnectTimers();
         this.reconnectAttempts.clear();
         this._clearRequestCaches();
@@ -114,7 +116,7 @@ export class NostrClient {
             ws.close();
         });
 
-        this.storage.getRelays().forEach((url) => {
+        this.storage.getRelays().slice(0, CONFIG.MAX_RELAYS).forEach((url) => {
             try {
                 this.sockets.push(this._createSocket(url));
             } catch (err) {
@@ -131,6 +133,11 @@ export class NostrClient {
         }
         this.oneShotSubscriptionFilters.clear();
         this.oneShotSubscriptionQueue = [...interrupted, ...this.oneShotSubscriptionQueue];
+        while (this.oneShotSubscriptionQueue.length > CONFIG.MAX_ONE_SHOT_QUEUE_SIZE) {
+            const index = this.oneShotSubscriptionQueue.findLastIndex((request) => !request.priority);
+            const [dropped] = this.oneShotSubscriptionQueue.splice(index, 1);
+            this._releaseOneShotKeys(dropped, true);
+        }
     }
 
     _clearRequestCaches() {
@@ -204,6 +211,12 @@ export class NostrClient {
 
     _sendTextSubscription(ws) {
         if (ws.readyState !== WebSocket.OPEN) return;
+        const previous = this.homeSubscriptions.get(ws);
+        if (previous && previous.id !== this.subId) {
+            ws.send(JSON.stringify(["CLOSE", previous.id]));
+        }
+        const since = Math.max(0, Math.floor(this.now() / 1000) - CONFIG.NOSTR_REQ_SINCE_SECONDS_AGO);
+        this.homeSubscriptions.set(ws, { id: this.subId, since });
 
         ws.send(JSON.stringify([
             "REQ",
@@ -211,7 +224,7 @@ export class NostrClient {
             {
                 kinds: [NOSTR_KINDS.TEXT, NOSTR_KINDS.REPOST],
                 limit: CONFIG.NOSTR_REQ_LIMIT,
-                since: Math.floor(Date.now() / 1000) - CONFIG.NOSTR_REQ_SINCE_SECONDS_AGO,
+                since,
             },
         ]));
     }
@@ -220,19 +233,20 @@ export class NostrClient {
         return typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
     }
 
-    requestProfiles(pubkeys) {
+    requestProfiles(pubkeys, { priority = false } = {}) {
         this._queueOneShotRequests("profile", pubkeys, {
             chunkSize: CONFIG.PROFILE_REQUEST_CHUNK_SIZE,
             cache: this.requestedProfilePubkeys,
             cacheLimit: CONFIG.PROFILE_REQUEST_CACHE_LIMIT,
+            priority,
         });
     }
 
     _isRecentlyRequested(cache, key) {
         const requestedAt = cache.get(key);
-        if (!requestedAt) return false;
+        if (requestedAt === undefined) return false;
 
-        if (Date.now() - requestedAt > CONFIG.REQUEST_CACHE_TTL_MS) {
+        if (this.now() - requestedAt > CONFIG.REQUEST_CACHE_TTL_MS) {
             cache.delete(key);
             return false;
         }
@@ -241,7 +255,7 @@ export class NostrClient {
     }
 
     _rememberRequest(cache, key) {
-        cache.set(key, Date.now());
+        cache.set(key, this.now());
     }
 
     _trimCacheMap(map, limit) {
@@ -255,25 +269,40 @@ export class NostrClient {
         maxRequests = Infinity,
         cache = null,
         cacheLimit = 0,
+        priority = false,
     } = {}) {
         if (!Array.isArray(values)) return;
+        const queueLimit = CONFIG.MAX_ONE_SHOT_QUEUE_SIZE -
+            (priority ? 0 : CONFIG.INTERACTIVE_ONE_SHOT_QUEUE_RESERVE);
+        const keyLimit = CONFIG.MAX_PENDING_ONE_SHOT_KEYS -
+            (priority ? 0 : CONFIG.INTERACTIVE_ONE_SHOT_KEY_RESERVE);
+        let admitted = 0;
 
-        const keys = [...new Set(
-            values.filter(EventReference.isHexId).map((key) => key.toLowerCase())
-        )].filter((key) =>
-            !this.pendingOneShotKeys.has(`${type}:${key}`) &&
-            (!cache || !this._isRecentlyRequested(cache, key))
-        ).slice(0, maxRequests);
-
-        for (const key of keys) {
-            // Batch adjacent requests of the same type while preserving queue order.
+        // Callers supply batches derived from bounded events, or a single user selection.
+        for (const value of values.slice(0, CONFIG.MAX_PENDING_ONE_SHOT_KEYS)) {
+            if (admitted >= maxRequests) break;
+            if (!EventReference.isHexId(value)) continue;
+            const key = value.toLowerCase();
+            const pendingKey = `${type}:${key}`;
+            if (this.pendingOneShotKeys.has(pendingKey)) {
+                if (priority) {
+                    const request = this.oneShotSubscriptionQueue.find((item) =>
+                        item.type === type && item.keys.includes(key));
+                    if (request) request.priority = true;
+                }
+                continue;
+            }
+            if (this.pendingOneShotKeys.size >= keyLimit) break;
+            if (cache && !priority && this._isRecentlyRequested(cache, key)) continue;
             const last = this.oneShotSubscriptionQueue.at(-1);
-            if (last?.type === type && last.keys.length < chunkSize) {
+            if (last?.type === type && last.priority === priority && last.keys.length < chunkSize) {
                 last.keys.push(key);
             } else {
-                this.oneShotSubscriptionQueue.push({ type, keys: [key], cache, cacheLimit });
+                if (this.oneShotSubscriptionQueue.length >= queueLimit) break;
+                this.oneShotSubscriptionQueue.push({ type, keys: [key], cache, cacheLimit, priority });
             }
-            this.pendingOneShotKeys.add(`${type}:${key}`);
+            this.pendingOneShotKeys.add(pendingKey);
+            admitted += 1;
         }
         this._drainOneShotSubscriptionQueue();
     }
@@ -287,7 +316,9 @@ export class NostrClient {
             this.oneShotSubscriptionQueue.length > 0 &&
             this.oneShotSubscriptionFilters.size < CONFIG.MAX_ONE_SHOT_SUBSCRIPTIONS
         ) {
-            this._startOneShotSubscription(this.oneShotSubscriptionQueue.shift(), sockets);
+            const priorityIndex = this.oneShotSubscriptionQueue.findIndex((request) => request.priority);
+            const [request] = this.oneShotSubscriptionQueue.splice(Math.max(0, priorityIndex), 1);
+            this._startOneShotSubscription(request, sockets);
         }
     }
 
@@ -332,9 +363,10 @@ export class NostrClient {
         return { kinds: [NOSTR_KINDS.TEXT], "#e": keys, limit: CONFIG.THREAD_REQUEST_LIMIT };
     }
 
-    _finishOneShotOnSocket(subId, socket, sendClose = false) {
+    _finishOneShotOnSocket(subId, socket, sendClose = false, completed = false) {
         const subscription = this.oneShotSubscriptionFilters.get(subId);
         if (!subscription?.sockets.delete(socket)) return false;
+        if (completed) subscription.completed = true;
 
         if (sendClose && socket.readyState === WebSocket.OPEN) {
             try {
@@ -348,10 +380,15 @@ export class NostrClient {
 
         clearTimeout(subscription.timer);
         this.oneShotSubscriptionFilters.delete(subId);
-        for (const key of subscription.request.keys) {
-            this.pendingOneShotKeys.delete(`${subscription.request.type}:${key}`);
-        }
+        this._releaseOneShotKeys(subscription.request, !subscription.completed);
         return true;
+    }
+
+    _releaseOneShotKeys(request, clearCache) {
+        for (const key of request.keys) {
+            this.pendingOneShotKeys.delete(`${request.type}:${key}`);
+            if (clearCache) request.cache?.delete(key);
+        }
     }
 
     requestProfileNotes(pubkey) {
@@ -385,12 +422,13 @@ export class NostrClient {
         this.seenProfileEventIds.clear();
     }
 
-    requestEvents(ids) {
+    requestEvents(ids, { priority = false } = {}) {
         this._queueOneShotRequests("refs", ids, {
             chunkSize: CONFIG.REFERENCED_EVENT_REQUEST_CHUNK_SIZE,
             maxRequests: CONFIG.MAX_EVENT_REFERENCE_REQUEST_IDS,
             cache: this.requestedReferencedEventIds,
             cacheLimit: CONFIG.REFERENCED_EVENT_REQUEST_CACHE_LIMIT,
+            priority,
         });
     }
 
@@ -416,27 +454,26 @@ export class NostrClient {
     }
 
     requestThread(rootId) {
-        this._queueOneShotRequests("thread", [rootId]);
+        this._queueOneShotRequests("thread", [rootId], { priority: true });
     }
 
-    _parseVerifiedRepostContent(event) {
-        const content = String(event?.content ?? "").trim();
-        if (!content) return null;
-
-        let reposted;
-        try {
-            reposted = JSON.parse(content);
-        } catch {
-            return null;
-        }
-
-        if (!this.validator.isEventContentSizeAllowed(reposted)) return null;
-        if (!this.validator.isEventAuthentic(reposted)) return null;
-
+    getRepostTarget(event, knownTarget = null) {
+        if (event?.kind !== NOSTR_KINDS.REPOST) return null;
         const targetId = EventReference.getRepostTargetId(event);
-        if (targetId && reposted.id.toLowerCase() !== targetId) return null;
+        if (!targetId) return null;
 
-        return reposted;
+        let target = knownTarget;
+        if (event.content.trim()) {
+            try {
+                target = JSON.parse(event.content);
+            } catch {
+                return null;
+            }
+        }
+        if (target?.kind !== NOSTR_KINDS.TEXT || target.id !== targetId) return null;
+        const authorTag = event.tags.find((tag) => tag[0] === "p");
+        if (authorTag && authorTag[1] !== target.pubkey) return null;
+        return this.validator.isEventAuthentic(target) ? target : null;
     }
 
     _isTextEventAllowed(event) {
@@ -462,8 +499,7 @@ export class NostrClient {
 
         if (!content) return true;
 
-        const reposted =
-            this._parseVerifiedRepostContent(event);
+        const reposted = this.getRepostTarget(event);
 
         if (!reposted) return false;
 
@@ -494,9 +530,11 @@ export class NostrClient {
         return this.oneShotSubscriptionFilters.get(subId)?.sockets.has(ws) ?? false;
     }
 
-    _isExpectedEventForSubscription(subId, event) {
+    _isExpectedEventForSubscription(subId, event, ws) {
+        const isNote = event.kind === NOSTR_KINDS.TEXT || event.kind === NOSTR_KINDS.REPOST;
         if (subId === this.subId) {
-            return true;
+            const subscription = this.homeSubscriptions.get(ws);
+            return isNote && subscription?.id === subId && event.created_at >= subscription.since;
         }
 
         if (
@@ -504,7 +542,7 @@ export class NostrClient {
             this.activeProfileNotesSubId
         ) {
             return (
-                event.pubkey ===
+                isNote && event.pubkey ===
                 this.profileNotesPubkey
             );
         }
@@ -521,16 +559,13 @@ export class NostrClient {
         }
 
         if (request.type === "refs") {
-            return request.keys.includes(
-                String(event.id ?? "")
-                    .toLowerCase()
-            );
+            return isNote && request.keys.includes(event.id);
         }
 
         if (request.type === "thread") {
             const [rootId] = request.keys;
 
-            return (
+            return event.kind === NOSTR_KINDS.TEXT && (
                 event.id?.toLowerCase() ===
                     rootId ||
                 EventReference.hasEventReference(
@@ -545,13 +580,17 @@ export class NostrClient {
     _handleOkMessage(eventId, accepted, message, ws = null) {
         if (
             typeof eventId !== "string" ||
-            !/^[0-9a-f]{64}$/i.test(eventId)
+            !/^[0-9a-f]{64}$/i.test(eventId) ||
+            typeof accepted !== "boolean" ||
+            (message !== undefined && typeof message !== "string")
         ) {
             return;
         }
 
+        const id = eventId.toLowerCase();
+        if (!this.pendingEventAcks.get(id)?.expectedSockets.has(ws)) return;
         this._recordEventAck(
-            eventId.toLowerCase(),
+            id,
             ws?._relayUrl ?? "",
             accepted === true,
             String(message ?? "")
@@ -640,12 +679,14 @@ export class NostrClient {
         this._rejectEventAck(eventId, new Error(reason));
     }
     
-    _handleMessage(ev, ws = null) {
-        try {
-            if (typeof ev.data !== "string") return;
-            if (ev.data.length > CONFIG.MAX_RELAY_MESSAGE_BYTES) return;
+    _handleMessage(ev, ws) {
+        if (!ws || ws._intentionalClose || !this.sockets.includes(ws)) return;
+        this.inbox.receive(ev.data, ws);
+    }
 
-            const message = JSON.parse(ev.data);
+    _processMessage(data, ws) {
+        try {
+            const message = JSON.parse(data);
             if (!Array.isArray(message)) return;
 
             const [type, subId, event] = message;
@@ -662,76 +703,47 @@ export class NostrClient {
             }
 
             if (type === "EOSE" || type === "CLOSED") {
-                if (this._finishOneShotOnSocket(subId, ws, type === "EOSE")) {
+                if (type === "CLOSED" && this.homeSubscriptions.get(ws)?.id === subId) {
+                    this.homeSubscriptions.delete(ws);
+                }
+                if (this._finishOneShotOnSocket(subId, ws, type === "EOSE", type === "EOSE")) {
                     this._drainOneShotSubscriptionQueue();
                 }
                 return;
             }
 
-            if (type !== "EVENT" || !event?.id) return;
+            if (type !== "EVENT") return;
             if (!this._isKnownEventSubscription(subId, ws)) return;
-            if (!this._isExpectedEventForSubscription(subId, event)) return;
-            if (!this.validator.isEventContentSizeAllowed(event)) return;
-
-            event._relayUrl = ws?._relayUrl ?? "";
-
-            if (!this.validator.isEventAuthentic(event)) return;
+            const seen = subId === this.subId ? this.seenEventIds :
+                subId === this.activeProfileNotesSubId ? this.seenProfileEventIds : null;
+            // An ID already authenticated for this view cannot displace a displayed event.
+            // Other subscriptions still require their own filter and exact-payload authentication.
+            if (seen?.has(event?.id) || !this.validator.isEventShapeValid(event)) return;
+            if (!this._isExpectedEventForSubscription(subId, event, ws)) return;
+            if (!this.validator.isEventAuthentic(event, { shapeChecked: true })) return;
+            if (this.validator.isPubkeyBlocked(event.pubkey)) return;
+            event._relayUrl = ws._relayUrl ?? "";
 
             const requestType = this.oneShotSubscriptionFilters.get(subId)?.request.type;
             if (requestType === "profile") {
-                if (event.kind !== NOSTR_KINDS.METADATA) return;
-                if (this.validator.isPubkeyBlocked(event.pubkey)) return;
                 this.onMetadataCallback?.(event);
                 return;
             }
 
-            if (requestType === "refs") {
-                if (this.validator.isPubkeyBlocked(event.pubkey)) return;
-                if (!this._isTextEventAllowed(event) && !this._isRepostEventAllowed(event)) return;
-                this.onReferencedEventCallback?.(event);
-                return;
-            }
-
-            if (requestType === "thread") {
-                if (this.validator.isPubkeyBlocked(event.pubkey)) return;
-                if (!this._isTextEventAllowed(event)) return;
-                this.onReferencedEventCallback?.(event);
-                return;
-            }
-
-            if (typeof subId === "string" && subId.startsWith("profile-notes-")) {
-                if (subId !== this.activeProfileNotesSubId) return;
-                if (this.seenProfileEventIds.has(event.id)) return;
-                this.seenProfileEventIds.add(event.id);
-                if (this.validator.isPubkeyBlocked(event.pubkey)) return;
-                if (!this._isTextEventAllowed(event) && !this._isRepostEventAllowed(event)) return;
-                this.onProfileEventCallback?.(event);
-                return;
-            }
-
-            if (subId !== this.subId) return;
-            if (this.seenEventIds.has(event.id)) return;
-            this.seenEventIds.add(event.id);
-            this._trimSeenEventIds();
-
-            if (this.validator.isPubkeyBlocked(event.pubkey)) return;
             if (!this._isTextEventAllowed(event) && !this._isRepostEventAllowed(event)) return;
+            if (requestType === "refs" || requestType === "thread") {
+                this.onReferencedEventCallback?.(event);
+                return;
+            }
 
-            this.onEventCallback?.(event);
-        } catch (err) {
-            console.error("Failed to parse relay message.", err);
-        }
-    }
-
-    // ✅ メモリリーク対策メソッド
-    _trimSeenEventIds() {
-        const MAX_EVENTS = 10000;
-        const CLEANUP_SIZE = 1000;
-
-        if (this.seenEventIds.size > MAX_EVENTS) {
-            const toDelete = [...this.seenEventIds].slice(0, CLEANUP_SIZE);
-            toDelete.forEach(id => this.seenEventIds.delete(id));
-            console.log(`Trimmed seenEventIds: ${this.seenEventIds.size} remaining`);
+            if (seen) {
+                const isHome = subId === this.subId;
+                seen.add(event.id);
+                this._trimCacheMap(seen, isHome ? CONFIG.MAX_SEEN_TIMELINE_EVENT_IDS : CONFIG.MAX_SEEN_PROFILE_EVENT_IDS);
+                (isHome ? this.onEventCallback : this.onProfileEventCallback)?.(event);
+            }
+        } catch {
+            // Invalid frames or failing callbacks cannot stop the relay inbox.
         }
     }
 
@@ -763,30 +775,16 @@ export class NostrClient {
             throw new Error(UI_STRINGS.INVALID_CONTENT);
         }
 
-        if (!window.nostr) {
-            throw new Error(UI_STRINGS.NIP07_REQUIRED);
-        }
-
-        const pubkey = await window.nostr.getPublicKey();
-        if (this.validator.isPubkeyBlocked(pubkey)) {
-            throw new Error(UI_STRINGS.BLOCKED_PUBKEY);
-        }
-
+        const { signer, pubkey } = await this._getSigner();
         const event = {
             kind: NOSTR_KINDS.TEXT,
             content,
-            created_at: Math.floor(Date.now() / 1000),
+            created_at: Math.floor(this.now() / 1000),
             tags: [...this.buildPostTags(content), ...extraTags],
             pubkey,
         };
 
-        const signed = await window.nostr.signEvent(event);
-        if (!this.validator.isEventAuthentic(signed)) {
-            throw new Error("Invalid signed event.");
-        }
-
-        await this._broadcast(signed);
-        return signed;
+        return this._signAndBroadcast(signer, event);
     }
 
     sendReaction(target) {
@@ -803,20 +801,11 @@ export class NostrClient {
 }
 
     async _sendReaction(target, targetId) {
-        if (!window.nostr) {
-            throw new Error(UI_STRINGS.NIP07_REQUIRED);
-        }
-
-        const pubkey = await window.nostr.getPublicKey();
-
-        if (this.validator.isPubkeyBlocked(pubkey)) {
-            throw new Error(UI_STRINGS.BLOCKED_PUBKEY);
-        }
-
+        const { signer, pubkey } = await this._getSigner();
         const event = {
             kind: NOSTR_KINDS.REACTION,
             content: "+",
-            created_at: Math.floor(Date.now() / 1000),
+            created_at: Math.floor(this.now() / 1000),
             tags: [
                 ["e", targetId],
                 ["p", target.pubkey],
@@ -824,13 +813,7 @@ export class NostrClient {
             pubkey,
         };
 
-        const signed = await window.nostr.signEvent(event);
-
-        if (!this.validator.isEventAuthentic(signed)) {
-            throw new Error("Invalid signed event.");
-        }
-
-        await this._broadcast(signed);
+        const signed = await this._signAndBroadcast(signer, event);
 
         this.reactedEventIds.add(targetId);
         return signed;
@@ -850,26 +833,17 @@ export class NostrClient {
     }
 
     async _sendRepost(target, targetId) {
-        if (!window.nostr) {
-            throw new Error(UI_STRINGS.NIP07_REQUIRED);
+        if (target.kind !== NOSTR_KINDS.TEXT || !this.validator.isEventAuthentic(target)) {
+            throw new Error(UI_STRINGS.INVALID_REPOST_TARGET);
         }
 
-        if (!this.validator.isEventAuthentic(target)) {
-            throw new Error("Invalid repost target.");
-        }
-
-        const pubkey = await window.nostr.getPublicKey();
-
-        if (this.validator.isPubkeyBlocked(pubkey)) {
-            throw new Error(UI_STRINGS.BLOCKED_PUBKEY);
-        }
-
+        const { signer, pubkey } = await this._getSigner();
         const event = {
             kind: NOSTR_KINDS.REPOST,
             content: JSON.stringify(
                 this._toRepostContentEvent(target)
             ),
-            created_at: Math.floor(Date.now() / 1000),
+            created_at: Math.floor(this.now() / 1000),
             tags: [
                 ["e", targetId, target._relayUrl ?? ""],
                 ["p", target.pubkey ?? ""],
@@ -877,19 +851,45 @@ export class NostrClient {
             pubkey,
         };
 
-        if (!this.validator.isEventContentSizeAllowed(event)) {
-            throw new Error(UI_STRINGS.INVALID_CONTENT);
-        }
-
-        const signed = await window.nostr.signEvent(event);
-
-        if (!this.validator.isEventAuthentic(signed)) {
-            throw new Error("Invalid signed event.");
-        }
-
-        await this._broadcast(signed);
+        const signed = await this._signAndBroadcast(signer, event);
 
         this.repostedEventIds.add(targetId);
+        return signed;
+    }
+
+    async _getSigner() {
+        const signer = window.nostr;
+        if (typeof signer?.getPublicKey !== "function" || typeof signer.signEvent !== "function") {
+            throw new Error(UI_STRINGS.NIP07_REQUIRED);
+        }
+        const pubkey = await signer.getPublicKey();
+        if (!this._isHexPubkey(pubkey) || pubkey !== pubkey.toLowerCase()) {
+            throw new Error(UI_STRINGS.INVALID_SIGNED_EVENT);
+        }
+        if (this.validator.isPubkeyBlocked(pubkey)) throw new Error(UI_STRINGS.BLOCKED_PUBKEY);
+        return { signer, pubkey };
+    }
+
+    async _signAndBroadcast(signer, event) {
+        if (!this.validator.isUnsignedEventValid(event)) throw new Error(UI_STRINGS.INVALID_CONTENT);
+        const expected = { ...event, tags: event.tags.map((tag) => [...tag]) };
+        const returned = await signer.signEvent(event);
+        if (!returned || typeof returned !== "object" || Array.isArray(returned)) {
+            throw new Error(UI_STRINGS.INVALID_SIGNED_EVENT);
+        }
+        const { id, sig, pubkey, kind, created_at, content, tags } = returned;
+        const matchingTags = Array.isArray(tags) && tags.length === expected.tags.length &&
+            expected.tags.every((tag, index) =>
+                Array.isArray(tags[index]) && tag.length === tags[index].length &&
+                tag.every((value, position) => value === tags[index][position]));
+        if (pubkey !== expected.pubkey || kind !== expected.kind ||
+            created_at !== expected.created_at || content !== expected.content || !matchingTags) {
+            throw new Error(UI_STRINGS.INVALID_SIGNED_EVENT);
+        }
+
+        const signed = { ...expected, id, sig };
+        if (!this.validator.isEventAuthentic(signed)) throw new Error(UI_STRINGS.INVALID_SIGNED_EVENT);
+        await this._broadcast(signed);
         return signed;
     }
 
@@ -990,6 +990,7 @@ export class NostrClient {
 
         this.pendingEventAcks.set(eventId, {
             expectedRelays,
+            expectedSockets: new Set(openSockets),
             responses: new Map(),
             timer,
             promise,
