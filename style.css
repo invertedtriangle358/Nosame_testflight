@@ -305,6 +305,27 @@ body.is-resizing-composer {
     overflow: hidden;
 }
 
+.note-opens-thread {
+    cursor: pointer;
+}
+
+.note .note-thread-trigger {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+    writing-mode: inherit;
+    text-orientation: inherit;
+    text-align: start;
+    user-select: text;
+    cursor: pointer;
+}
+
+.note-thread-trigger:focus-visible {
+    outline: 2px solid var(--c-white);
+    outline-offset: 2px;
+}
+
 .note .content .alert-eew {
     color: #df4d4f;
     font-weight: 700;

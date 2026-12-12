@@ -6,7 +6,6 @@ import { normalizeProfilePictureUrl, parseRelayUrl } from "./nostr-stores.js";
 const NOTE_ACTION_LABELS = {
     reaction: { label: "リアクション", completed: "リアクション済み" },
     reply: { label: "返答" },
-    thread: { label: "会話" },
     quote: { label: "引用" },
     repost: { label: "拡散", completed: "拡散済み" },
 };
@@ -907,6 +906,7 @@ export class UIManager {
         const reposted = Boolean(repostTarget && this.client.repostedEventIds.has(repostTarget.id));
         const profile = this.profiles.getProfile(ev.pubkey ?? "");
         const embeddedEvent = this._getEmbeddedEvent(ev, repostTarget);
+        const threadTarget = ev.kind === NOSTR_KINDS.TEXT ? ev : embeddedEvent;
         const replyRef = EventReference.getReplyParent(ev);
         const rootRef = EventReference.getReplyRoot(ev);
         const quoteRefs = ev.kind === NOSTR_KINDS.REPOST ?
@@ -921,9 +921,13 @@ export class UIManager {
         if (requestedRefs.length > 0) {
             this.client.requestEvents(requestedRefs.map((ref) => ref.id));
         }
+        const content = this._formatContent(this._getDisplayContent(ev), { stripReferences: Boolean(embeddedEvent) });
+        const body = threadTarget
+            ? `<button class="content note-thread-trigger" type="button" title="会話を表示">${content}</button>`
+            : `<div class="content">${content}</div>`;
         el.innerHTML = `
             ${replyRef ? this._renderReplyContext(replyEvent, replyRef) : ""}
-            <div class="content">${this._formatContent(this._getDisplayContent(ev), { stripReferences: Boolean(embeddedEvent) })}</div>
+            ${body}
             ${embeddedEvent ? this._renderEmbeddedEvent(embeddedEvent) : ""}
             <div class="meta">
                 <button class="author author-link" type="button">${this._escape(profile.displayName)}</button>
@@ -933,7 +937,6 @@ export class UIManager {
             <div class="note-actions">
                 ${this._renderNoteAction("reaction", reacted)}
                 ${this._renderNoteAction("reply")}
-                ${this._renderNoteAction("thread")}
                 ${this._renderNoteAction("quote")}
                 ${this._renderNoteAction("repost", reposted)}
             </div>
@@ -969,13 +972,10 @@ export class UIManager {
             this._insertQuoteReference(ev);
         };
 
-        el.querySelector(".btn-reply").onclick = () => {
-            this._setReplyTarget(ev);
-        };
-
-        el.querySelector(".btn-thread").onclick = () => {
-            this.showThread(ev);
-        };
+        const replyButton = el.querySelector(".btn-reply");
+        replyButton.disabled = !threadTarget;
+        replyButton.onclick = () => this._setReplyTarget(threadTarget);
+        this._enableNoteThreadTap(el, threadTarget);
 
         el.querySelector(".btn-repost").onclick = async (e) => {
             const button = e.currentTarget;
@@ -1011,6 +1011,26 @@ export class UIManager {
         } else {
             view.appendChild(el);
         }
+    }
+
+    _enableNoteThreadTap(card, threadTarget) {
+        if (!threadTarget) return;
+
+        const opener = card.querySelector(".note-thread-trigger");
+        card.classList.add("note-opens-thread");
+        card.addEventListener("click", (event) => {
+            if (event.defaultPrevented) return;
+            const control = event.target.closest?.("button, a, .pubkey");
+            if (control && control !== opener) return;
+
+            if (event.detail > 0) {
+                const selection = card.ownerDocument.getSelection();
+                if (selection && !selection.isCollapsed &&
+                    (card.contains(selection.anchorNode) || card.contains(selection.focusNode))) return;
+            }
+
+            this.showThread(threadTarget);
+        });
     }
 
     _renderNoteAction(action, isComplete = false) {
@@ -1049,7 +1069,7 @@ export class UIManager {
     }
 
     _setReplyTarget(event) {
-        if (!event?.id) return;
+        if (event?.kind !== NOSTR_KINDS.TEXT || !event.id) return;
 
         this.replyTarget = event;
         const profile = this.profiles.getProfile(event.pubkey ?? "");
@@ -1163,11 +1183,15 @@ export class UIManager {
     }
 
     showThread(event) {
+        if (event?.kind !== NOSTR_KINDS.TEXT) return;
+
         const rootRef =
             EventReference.getReplyRoot(event) ??
             EventReference.fromEvent(event);
 
-        if (!rootRef?.id) return;
+        if (!rootRef?.id || this.threadRootId === rootRef.id) return;
+
+        if (!this._findKnownEvent(event.id)) this.storeReferencedEvent(event);
 
         this.threadRootId = rootRef.id;
         this.profilePubkey = null;

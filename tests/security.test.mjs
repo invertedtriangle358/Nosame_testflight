@@ -32,6 +32,8 @@ function harness(t, count = 1) {
     storage.saveRelays([]);
     const validator = new EventValidator(storage, { now });
     const client = new NostrClient(storage, validator, { now });
+    // Keep the cooperative drain's time budget deterministic for direct drains in these tests.
+    client.inbox.now = () => 0;
     const sockets = Array.from({ length: count }, (_, index) => ({
         _relayUrl: "wss://test-" + index + ".invalid",
         readyState: WebSocket.OPEN,
