@@ -1,4 +1,4 @@
-Post action icons from Lucide (star, reply, messages-square, quote, repeat-2).
+Post action icons from Lucide (star, reply, quote, repeat-2).
 Source: https://github.com/lucide-icons/lucide/tree/main/icons
 
 ISC License

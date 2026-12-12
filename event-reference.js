@@ -252,6 +252,8 @@ export class EventReference {
     }
 
     static buildReplyTags(target) {
+        if (target?.kind !== NOSTR_KINDS.TEXT) return [];
+
         const parentReference =
             this.fromEvent(target);
 
